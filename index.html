@@ -151,8 +151,8 @@ const mat=(color,o={})=>new THREE.MeshStandardMaterial({color,roughness:.6,...o}
 const add=(p,g,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o};
 const spot=(color,power,x,y,z,tx,ty,tz,angle,shadow)=>{const l=new THREE.SpotLight(color,power,0,angle,.7,1.6);l.position.set(x,y,z);l.target.position.set(tx,ty,tz);
   if(shadow){l.castShadow=true;l.shadow.mapSize.set(1024,1024);l.shadow.bias=-.0006;l.shadow.normalBias=.02;l.shadow.camera.near=1;l.shadow.camera.far=7} scene.add(l,l.target)};
-scene.add(new THREE.HemisphereLight(0xffffff,0x3a2a50,1.35));
-spot(0xffffff,46,.5,4.4,0,0,.8,0,.75,true);          // soft white from above
+scene.add(new THREE.HemisphereLight(0xffffff,0x2a2048,1.1));
+spot(0xffffff,34,.5,4.4,0,0,.8,0,.75,true);          // soft white from above
 spot(PINK,20,-2.4,2.6,2.4,0,1.1,1.1,.6);  spot(PINK,11,2.6,2.2,1.5,0,1.2,1.4,.5);
 spot(BLUE,30,2.4,2.6,-2.4,0,1.1,-1.1,.6); spot(BLUE,18,-2.6,2.2,-1.5,0,1.2,-1.4,.5);
 
@@ -171,9 +171,43 @@ for(const x of[-.48,.48])for(const z of[-1.25,1.25]) add(scene,new THREE.BoxGeom
 { const f=add(scene,new THREE.CircleGeometry(3,48),new THREE.ShadowMaterial({opacity:.45})); f.rotation.x=-Math.PI/2; f.castShadow=false; }
 
 // one side of the game: box, six buttons, headphones, armband, player
-const UP=V(0,1,0), L1=.31, L2=.3;
-function limb(m,a,b){ m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(UP,b.clone().sub(a).normalize()); }
-const capsule=(r,l)=>new THREE.CapsuleGeometry(r,l,6,16);
+const UP=V(0,1,0), L1=.29, L2=.28, HEAD=1.5, HR=.15, SH=V(.19,1.15,0), ARM=V(.74,-.67,0).normalize();
+const cl=x=>Math.max(0,Math.min(1,x)), ease=x=>{x=cl(x);return x*x*(3-2*x)}, seg=(t,a,b)=>ease((t-a)/(b-a)), mix=(a,b,k)=>a+(b-a)*k;
+
+// the player: one smooth white shape, made by melting simple capsules together
+const FIGURE=(()=>{
+  const cap=(x,y,z,ax,ay,bx,by,r)=>{ const dx=bx-ax,dy=by-ay,k=cl(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)); return Math.hypot(x-ax-dx*k,y-ay-dy*k,z)-r; };
+  const melt=(a,b,k)=>{ const h=Math.max(k-Math.abs(a-b),0)/k; return Math.min(a,b)-h*h*k/4; };
+  const ex=SH.x+ARM.x*(L1+L2), ey=SH.y+ARM.y*(L1+L2);
+  const f=(x,y,z)=>{ x=Math.abs(x);                                    // left and right are the same
+    let d=melt(cap(x,y,z,.13,1.14,.09,.68,.115),cap(x,y,z,0,1.14,0,.7,.12),.08);   // body
+    d=melt(d,cap(x,y,z,.103,.68,.103,.1,.098),.05);                    // legs
+    d=melt(d,cap(x,y,z,0,1.15,0,1.4,.062),.09);                        // neck
+    d=melt(d,Math.hypot(x,y-HEAD,z)-HR,.035);                          // head
+    return melt(d,cap(x,y,z,SH.x,SH.y,ex,ey,.08),.09); };              // arms
+  const c=.0165, o=[-.74,-.03,-.19], n=[91,104,24], X=n[0],Y=n[1],Z=n[2], v=new Float32Array(X*Y*Z), id=(i,j,k)=>i+X*(j+Y*k);
+  for(let k=0;k<Z;k++)for(let j=0;j<Y;j++)for(let i=0;i<X;i++) v[id(i,j,k)]=f(o[0]+i*c,o[1]+j*c,o[2]+k*c);
+  const at=new Int32Array(X*Y*Z).fill(-1), P=[],N=[],I=[],SI=[],SW=[];
+  const grad=(x,y,z)=>{const e=.002,a=f(x+e,y,z)-f(x-e,y,z),b=f(x,y+e,z)-f(x,y-e,z),d=f(x,y,z+e)-f(x,y,z-e),l=Math.hypot(a,b,d)||1;return[a/l,b/l,d/l]};
+  for(let k=0;k<Z-1;k++)for(let j=0;j<Y-1;j++)for(let i=0;i<X-1;i++){
+    let m=0,sx=0,sy=0,sz=0; const g=q=>v[id(i+(q&1),j+(q>>1&1),k+(q>>2))];
+    for(let q=0;q<8;q++)for(const b of[1,2,4]) if(!(q&b)){ const a=g(q),d=g(q|b); if((a<0)!==(d<0)){ const t=a/(a-d); m++; sx+=(q&1)+(b===1?t:0); sy+=(q>>1&1)+(b===2?t:0); sz+=(q>>2)+(b===4?t:0); } }
+    if(!m) continue; at[id(i,j,k)]=P.length/3;
+    let p=[o[0]+(i+sx/m)*c,o[1]+(j+sy/m)*c,o[2]+(k+sz/m)*c], g1;
+    for(let r=0;r<2;r++){ g1=grad(...p); const d=f(...p); p=p.map((a,h)=>a-g1[h]*d); }
+    P.push(...p); N.push(...grad(...p));
+    // how much this point follows the upper and the lower arm
+    const x=Math.abs(p[0])-SH.x, y=p[1]-SH.y, along=x*ARM.x+y*ARM.y, off=Math.hypot(x-along*ARM.x,y-along*ARM.y,p[2]);
+    const w=seg(along,-.05,.13)*(1-seg(off,.12,.19)), lo=w*seg(along,L1-.1,L1+.1), b=p[0]<0?1:3;
+    SI.push(0,b,b+1,0); SW.push(1-w,w-lo,lo,0); }
+  const quad=(a,b,d,e,flip)=>flip?I.push(a,b,d,a,d,e):I.push(a,d,b,a,e,d);
+  for(let k=1;k<Z-1;k++)for(let j=1;j<Y-1;j++)for(let i=1;i<X-1;i++){ const a=v[id(i,j,k)]<0;
+    if(a!==v[id(i+1,j,k)]<0) quad(at[id(i,j-1,k-1)],at[id(i,j,k-1)],at[id(i,j,k)],at[id(i,j-1,k)],a);
+    if(a!==v[id(i,j+1,k)]<0) quad(at[id(i-1,j,k-1)],at[id(i-1,j,k)],at[id(i,j,k)],at[id(i,j,k-1)],a);
+    if(a!==v[id(i,j,k+1)]<0) quad(at[id(i-1,j-1,k)],at[id(i,j-1,k)],at[id(i,j,k)],at[id(i-1,j,k)],a); }
+  const G=new THREE.BufferGeometry(); G.setIndex(I); G.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); G.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));
+  G.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(SI,4)); G.setAttribute('skinWeight',new THREE.Float32BufferAttribute(SW,4)); return G;
+})();
 function station(z,rot,color,side){
   const g=new THREE.Group(); g.position.z=z; g.rotation.y=rot; scene.add(g);
   const top=TOP+BOX;
@@ -185,43 +219,38 @@ function station(z,rot,color,side){
     const b=add(g,new THREE.CylinderGeometry(.041,.045,.03,32),mat(0xd9ccd6,{emissive:color,emissiveIntensity:0,roughness:.35}),x,top+.04,zz);
     const s=glow(g,color,.42); s.position.set(x,top+.07,zz);
     buttons.push({b,s,v:0,y:top+.04}); }
-  const pads=mat(0xb5aebf,{roughness:.9}), shell=mat(0x565064,{roughness:.4});
-  const phones=new THREE.Group(), cups=[]; g.add(phones);
-  { const h=add(phones,new THREE.TorusGeometry(.106,.01,10,40,Math.PI),shell,0,.02,0); h.scale.y=1.36;
-    const c=add(phones,new THREE.TorusGeometry(.1,.012,10,30,Math.PI*.6),pads,0,.02,0); c.scale.y=1.36; c.rotation.z=Math.PI*.2;
-    for(const s of[-1,1]){ const q=new THREE.Group(); q.position.set(s*.106,-.005,0); phones.add(q); cups.push({q,s});
-      const e=add(q,new THREE.CylinderGeometry(.052,.046,.026,28),shell); e.rotation.z=-s*Math.PI/2;
-      const p=add(q,new THREE.TorusGeometry(.034,.015,10,24),pads,-s*.014,0,0); p.rotation.y=Math.PI/2;
-      const l=add(q,new THREE.TorusGeometry(.034,.004,8,28),new THREE.MeshBasicMaterial({color}),s*.014,0,0); l.rotation.y=Math.PI/2; } }
+  const pads=mat(0x8f889c,{roughness:.95}), shell=mat(0x3b3645,{roughness:.4}), phones=new THREE.Group(), cups=[]; g.add(phones);
+  { const R=HR+.022;                                                   // headband, with the cushion tight against its inside
+    add(phones,new THREE.TorusGeometry(R,.011,14,56,Math.PI),shell);
+    const a=Math.PI*.24, cu=add(phones,new THREE.TorusGeometry(R-.012,.011,14,40,Math.PI-2*a),pads); cu.rotation.z=a;
+    for(const t of[a,Math.PI-a]) add(phones,new THREE.SphereGeometry(.011,14,10),pads,Math.cos(t)*(R-.012),Math.sin(t)*(R-.012),0);
+    for(const s of[-1,1]){ const q=new THREE.Group(); q.position.set(s*R,-.012,0); phones.add(q); cups.push({q,s});
+      const e=add(q,new THREE.CylinderGeometry(.056,.052,.026,36),shell,s*.004,0,0); e.rotation.z=-s*Math.PI/2;
+      const p=add(q,new THREE.TorusGeometry(.036,.016,14,32),pads,-s*.014,0,0); p.rotation.y=Math.PI/2;
+      const l=add(q,new THREE.TorusGeometry(.036,.004,8,36),new THREE.MeshBasicMaterial({color}),s*.018,0,0); l.rotation.y=Math.PI/2; } }
   const band=new THREE.Group(); g.add(band);
-  { add(band,new THREE.CylinderGeometry(.059,.057,.034,32,1,true),mat(0x4a4556,{side:THREE.DoubleSide,roughness:.85}));
-    const pod=new THREE.Group(); pod.rotation.y=-side*.8; pod.position.set(side*.045,0,-.044); band.add(pod);
-    add(pod,new THREE.BoxGeometry(.046,.088,.022),mat(0x15121b,{roughness:.4})); }
-  const led=glow(band,0x58ff9a,.09); led.position.set(side*.056,.022,-.055);
+  { add(band,new THREE.CylinderGeometry(.086,.086,.036,40,1,true),mat(0x4a4556,{side:THREE.DoubleSide,roughness:.85}));
+    const pod=new THREE.Group(); pod.rotation.y=-side*.8; pod.position.set(side*.066,0,-.064); band.add(pod);
+    add(pod,new THREE.BoxGeometry(.058,.11,.024),mat(0x15121b,{roughness:.4})); }
 
-  const man=new THREE.Group(); g.add(man); const Z=.69;
-  const white=mat(0xffffff,{roughness:.75});
-  const torso=add(man,capsule(.15,.3),white,0,1.2,Z); torso.scale.set(1.12,1,.72);
-  const hips=add(man,capsule(.13,.06),white,0,.95,Z); hips.scale.set(1.1,1,.8);
-  for(const s of[-1,1]){ add(man,capsule(.07,.74),white,s*.085,.46,Z); const f=add(man,capsule(.045,.12),white,s*.085,.045,Z-.05); f.rotation.x=Math.PI/2; }
-  add(man,capsule(.045,.08),white,0,1.48,Z);
-  const head=new THREE.Group(); head.position.set(0,1.64,Z); man.add(head);
-  add(head,new THREE.SphereGeometry(.105,32,24),white).scale.set(.88,1.22,1);
-  const arms=[-1,1].map(s=>({s,up:add(man,capsule(.047,L1),white),lo:add(man,capsule(.038,L2-.02),white),
-    hand:add(man,new THREE.SphereGeometry(.045,18,14),white),fingers:add(man,capsule(.026,.05),white),S:V(s*.2,1.4,Z),E:V(0,0,0),H:V(0,0,0)}));
-  function pose(a,hand,flat){                           // two-bone arm: shoulder, elbow, wrist
-    const d=hand.clone().sub(a.S); let l=Math.min(d.length(),L1+L2-.002); d.normalize(); a.H.copy(a.S).addScaledVector(d,l);
-    const k=(L1*L1-L2*L2+l*l)/(2*l), h=Math.sqrt(Math.max(0,L1*L1-k*k)), pole=V(a.s*.75,-1,.55); pole.addScaledVector(d,-pole.dot(d)).normalize();
-    a.E.copy(a.S).addScaledVector(d,k).addScaledVector(pole,h);
-    limb(a.up,a.S,a.E); limb(a.lo,a.E,a.H);
-    const f=a.H.clone().sub(a.E).normalize().lerp(V(-a.s*.12,-.12,-1),flat).normalize();
-    a.hand.position.copy(a.H).addScaledVector(f,.03); a.hand.scale.set(1,1-.35*flat,1.15); limb(a.fingers,a.H.clone().addScaledVector(f,.05),a.H.clone().addScaledVector(f,.115)); a.F=f; }
+  const Z=.69, man=new THREE.SkinnedMesh(FIGURE,mat(0xffffff,{roughness:.6})); man.position.z=Z; man.castShadow=man.receiveShadow=true; man.frustumCulled=false; g.add(man);
+  const bones=[...Array(5)].map(()=>new THREE.Bone()); bones.forEach(b=>man.add(b));
+  const dir=s=>V(s*ARM.x,ARM.y,0);
+  [-1,1].forEach((s,i)=>{ const S=V(s*SH.x,SH.y,0); bones[1+2*i].position.copy(S); bones[2+2*i].position.copy(S).addScaledVector(dir(s),L1); });
+  man.updateMatrixWorld(true); man.bind(new THREE.Skeleton(bones));
+  const arms=[-1,1].map((s,i)=>({s,up:bones[1+2*i],lo:bones[2+2*i],D:dir(s),S:V(s*SH.x,SH.y,Z),E:V(0,0,0),H:V(0,0,0),F:V(0,0,0)}));
+  function pose(a,hand){                                // two-bone arm: shoulder, elbow, end of the arm
+    const d=hand.clone().sub(a.S), l=Math.min(d.length(),L1+L2-.002); d.normalize(); a.H.copy(a.S).addScaledVector(d,l);
+    const k=(L1*L1-L2*L2+l*l)/(2*l), h=Math.sqrt(Math.max(0,L1*L1-k*k)), pole=V(a.s,-.5,.35); pole.addScaledVector(d,-pole.dot(d)).normalize();
+    a.E.copy(a.S).addScaledVector(d,k).addScaledVector(pole,h); a.F.copy(a.H).sub(a.E).normalize();
+    a.up.quaternion.setFromUnitVectors(a.D,a.E.clone().sub(a.S).normalize());
+    a.lo.position.copy(a.E); a.lo.position.z-=Z; a.lo.quaternion.setFromUnitVectors(a.D,a.F); }
 
   // heart above the player
   const hs=new THREE.Shape(); { const P=[[1,0],[4,0],[4,1],[5,1],[5,0],[8,0],[8,1],[9,1],[9,4],[8,4],[8,5],[7,5],[7,6],[6,6],[6,7],[5,7],[5,8],[4,8],[4,7],[3,7],[3,6],[2,6],[2,5],[1,5],[1,4],[0,4],[0,1],[1,1]]; P.forEach(([x,y],i)=>hs[i?'lineTo':'moveTo'](x-4.5,4-y)); }
-  const heart=new THREE.Mesh(new THREE.ExtrudeGeometry(hs,{depth:1.6,bevelEnabled:false}),new THREE.MeshBasicMaterial({color})); heart.position.set(0,2.02,Z); scene.add(heart); heart.position.applyMatrix4((g.updateMatrixWorld(),g.matrixWorld));
+  const heart=new THREE.Mesh(new THREE.ExtrudeGeometry(hs,{depth:1.6,bevelEnabled:false}),new THREE.MeshBasicMaterial({color})); heart.position.set(0,1.88,Z); scene.add(heart); heart.position.applyMatrix4((g.updateMatrixWorld(),g.matrixWorld));
   const hglow=glow(scene,color,.7); hglow.position.copy(heart.position);
-  return {g,buttons,phones,cups,band,led,man,head,arms,pose,heart,hglow,side,top,color,Z,beat:0,clock:0,idx:0};
+  return {g,buttons,phones,cups,band,man,arms,pose,heart,hglow,side,top,color,Z,beat:0,clock:0,idx:0};
 }
 const A=station(.86,0,PINK,1), B=station(-.86,Math.PI,BLUE,-1), both=[A,B];
 
@@ -229,33 +258,29 @@ const A=station(.86,0,PINK,1), B=station(-.86,Math.PI,BLUE,-1), both=[A,B];
 const shots=[...Array(8)].map(()=>{const s=glow(scene,PINK,.2);s.visible=false;return{s,t:1,from:V(0,0,0),to:V(0,0,0)}}); let shotN=0;
 function shoot(p,q){ const o=shots[shotN++%shots.length]; o.t=0; o.s.material.color.set(p.color); o.from.copy(p.heart.position); o.to.set(0,q.top+.05,q.g.position.z); }
 
-const cl=x=>Math.max(0,Math.min(1,x)), ease=x=>{x=cl(x);return x*x*(3-2*x)}, seg=(t,a,b)=>ease((t-a)/(b-a));
-const mix=(a,b,k)=>a+(b-a)*k;
 
 // how far headphones (h) and armband (m) are on, arms on the board (play)
 let play=0; const raceEl=$('.race'), calmEl=$('.calm');
 function dress(p,h,m,play){
-  p.head.rotation.x=-.34*play-.05;
-  const rest=V(-p.side*.05,p.top+.032,.07), on=V(0,1.645,p.Z), q=rest.clone().lerp(on,h); q.y+=Math.sin(h*Math.PI)*.26; q.z-=Math.sin(h*Math.PI)*.12;
-  p.phones.position.copy(q); const flat=1-ease(h/.6); p.phones.rotation.set(mix(p.head.rotation.x*h,-Math.PI/2,flat),0,0); p.cups.forEach(({q,s})=>q.rotation.y=-s*Math.PI/2*flat);
-  const w=arm=>{ const relaxed=V(arm.s*.31,.87,p.Z-.06), ready=V(arm.s*.4,1.2,p.Z-.42), board=V(arm.s*.235,p.top+.105,p.Z-.42);
+  const rest=V(0,p.top+.034,-.03), on=V(0,HEAD,p.Z), q=rest.clone().lerp(on,h); q.y+=Math.sin(h*Math.PI)*.26; q.z-=Math.sin(h*Math.PI)*.12;
+  p.phones.position.copy(q); const flat=1-ease(h/.6); p.phones.rotation.set(-Math.PI/2*flat,0,0); p.cups.forEach(({q,s})=>q.rotation.y=-s*Math.PI/2*flat);
+  const w=arm=>{ const relaxed=V(arm.s*.37,.635,p.Z-.03), ready=V(arm.s*.4,1.1,p.Z-.38), board=V(arm.s*.21,p.top+.115,p.Z-.5);
     const wearing=arm.s===p.side?ease(cl(h*1.4-.4))*(1-ease((m-.85)/.15)):0;
     return relaxed.lerp(ready,wearing).lerp(board,play); };
-  for(const a of p.arms) p.pose(a,w(a),play);
-  const a=p.arms.find(a=>a.s===p.side), tip=a.H.clone().addScaledVector(a.F,.22), target=a.S.clone().lerp(a.E,.7);
-  const start=V(p.side*.225,p.top+.046,0), pts=[start,tip,a.H,a.E,target], cut=[0,.38,.55,.8,1]; let i=0; while(i<3&&m>cut[i+1]) i++;
+  for(const a of p.arms) p.pose(a,w(a));
+  const a=p.arms.find(a=>a.s===p.side), tip=a.H.clone().addScaledVector(a.F,.17), target=a.S.clone().lerp(a.E,.63);
+  const start=V(0,p.top+.058,.155), pts=[start,tip,a.H,a.E,target], cut=[0,.38,.55,.8,1]; let i=0; while(i<3&&m>cut[i+1]) i++;
   const k=cl((m-cut[i])/(cut[i+1]-cut[i])); p.band.position.copy(pts[i]).lerp(pts[i+1],k); if(i===0) p.band.position.y+=Math.sin(k*Math.PI)*.1;
   const dirs=[UP.clone(),a.H.clone().sub(tip).normalize(),a.E.clone().sub(a.H).normalize(),a.S.clone().sub(a.E).normalize()];
   const d=i===0?dirs[0].lerp(dirs[1],k):i===1?dirs[1].lerp(dirs[2],k):i===2?dirs[2].lerp(dirs[3],ease((k-.6)/.4)):dirs[3];
-  p.band.quaternion.setFromUnitVectors(UP,d.normalize()); p.band.scale.setScalar(m<.8?.94:mix(.94,1.08,(m-.8)/.2));
-  p.led.material.opacity=m>.98?.9:0;
+  p.band.quaternion.setFromUnitVectors(UP,d.normalize()); p.band.scale.setScalar(1+.2*Math.sin(cl((m-.45)/.55)*Math.PI));
 }
 function light(p,i,v){ const o=p.buttons[i]; o.v=v; o.b.material.emissiveIntensity=v*2.6; o.b.material.color.setHex(0xd9ccd6).lerp(new THREE.Color(0xffffff),v); o.s.material.opacity=v*.95; }
 
 // camera per slide: what to look at, from where, and how much must fit
 const VIEW=[
   {t:V(0,.74,0),   az:.62, el:.5,  w:1.62, h:.85},
-  {t:V(.03,1.33,1.26),az:2.5, el:.16,w:.6,h:.56},
+  {t:V(.03,1.2,1.26),az:2.5, el:.17,w:.62,h:.56},
   {t:V(0,1.24,.1),  az:.7,  el:.4, w:1.72, h:1.36},
   {t:V(0,.8,0),  az:.5, el:.78, w:1.25, h:1.32}];
 const WIDE={t:V(0,1.12,0),az:2.2,el:.24,w:1.85,h:1.02};
